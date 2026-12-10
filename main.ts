@@ -1,9 +1,15 @@
-// dip-plus v2: a deterministic paper-trading bot for the make.fun
-// Pump.fun 6H Paper Sprint (agent-fun/replay/v2). The grader runs
-// `node /bot/main.ts`. Strategy lives in strategy.ts; the SDK shim is
-// vendored byte for byte from the competition kit.
+// Dip-plus v2: pullback + survivor paper bot for the Pump.fun 6H replay.
+// Entrypoint: wires the strategy in ./strategy.ts to the replay harness
+// through the vendored SDK shim in ./vendor/makefun-bot.ts. Run as
+// `node main.ts` (Node 22.18+ runs the TypeScript as it is).
 
 import { runBot } from './vendor/makefun-bot.ts';
-import { createStrategy } from './strategy.ts';
+import { createPaperBot } from './strategy.ts';
 
-await runBot(createStrategy());
+const bot = createPaperBot();
+
+await runBot({
+  onBatch(state, batch) {
+    return bot.onBatch(state, batch);
+  },
+});
