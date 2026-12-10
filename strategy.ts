@@ -123,6 +123,13 @@ interface Tape {
   firstVt: bigint;
   peakVq: bigint;
   peakVt: bigint;
+  /** Lowest price since the peak was set (the pullback trough). */
+  troughVq: bigint;
+  troughVt: bigint;
+  troughSlot: number;
+  /** Tape SOL since the peak was set (recency: is the fall still accelerating?). */
+  sincePeakBuySol: bigint;
+  sincePeakSellSol: bigint;
   trades: number;
   buySol: bigint;
   sellSol: bigint;
@@ -158,6 +165,11 @@ export function createStrategy(params: Params = DEFAULT_PARAMS): Bot {
         firstVt: curve.virtual_token_reserves,
         peakVq: curve.virtual_quote_reserves,
         peakVt: curve.virtual_token_reserves,
+        troughVq: curve.virtual_quote_reserves,
+        troughVt: curve.virtual_token_reserves,
+        troughSlot: curve.reserves_slot,
+        sincePeakBuySol: 0n,
+        sincePeakSellSol: 0n,
         trades: 0,
         buySol: 0n,
         sellSol: 0n,
@@ -167,13 +179,23 @@ export function createStrategy(params: Params = DEFAULT_PARAMS): Bot {
     return t;
   }
 
-  function refreshTape(mint: Pubkey, vq: bigint, vt: bigint): void {
+  function refreshTape(mint: Pubkey, vq: bigint, vt: bigint, slot: number): void {
     const t = tapes.get(mint);
     if (t === undefined) return;
     if (vq === 0n || vt === 0n || t.firstVt === 0n) return;
     if (cmpRatio(vq, vt, t.peakVq, t.peakVt) > 0) {
+      // New peak: the old pullback is over; the trough restarts here.
       t.peakVq = vq;
       t.peakVt = vt;
+      t.troughVq = vq;
+      t.troughVt = vt;
+      t.troughSlot = slot;
+      t.sincePeakBuySol = 0n;
+      t.sincePeakSellSol = 0n;
+    } else if (cmpRatio(vq, vt, t.troughVq, t.troughVt) < 0) {
+      t.troughVq = vq;
+      t.troughVt = vt;
+      t.troughSlot = slot;
     }
   }
 
@@ -190,13 +212,18 @@ export function createStrategy(params: Params = DEFAULT_PARAMS): Bot {
         const t = tapeFor(e.mint, curve);
         t.trades += 1;
         const amt = BigInt(e.sol_amount);
-        if (e.is_buy) t.buySol += amt;
-        else t.sellSol += amt;
+        if (e.is_buy) {
+          t.buySol += amt;
+          t.sincePeakBuySol += amt;
+        } else {
+          t.sellSol += amt;
+          t.sincePeakSellSol += amt;
+        }
       }
       // Refresh peaks from the latest marks.
       for (const c of state.curves.values()) {
         tapeFor(c.mint, c);
-        refreshTape(c.mint, c.virtual_quote_reserves, c.virtual_token_reserves);
+        refreshTape(c.mint, c.virtual_quote_reserves, c.virtual_token_reserves, slot);
       }
 
       // Sync open positions with the account: a position that appears
@@ -284,7 +311,11 @@ export function createStrategy(params: Params = DEFAULT_PARAMS): Bot {
           const vq = curve.virtual_quote_reserves;
           const vt = curve.virtual_token_reserves;
 
-          // Dip sleeve: ran up, pulled back 25-45% off peak, still above first.
+          // Dip sleeve: ran up, pulled back 25-45% off peak, still above first,
+          // and no longer in free-fall: price has bounced >=5% off the trough
+          // since the peak, with buys at least matching sells since the peak.
+          const sincePeakVol = tape.sincePeakBuySol + tape.sincePeakSellSol;
+          const sincePeakBuyShare = sincePeakVol === 0n ? 100 : Number((tape.sincePeakBuySol * 100n) / sincePeakVol);
           const dipOk =
             age <= params.dipMaxAgeSlots &&
             tape.trades >= params.dipMinTrades &&
@@ -292,7 +323,9 @@ export function createStrategy(params: Params = DEFAULT_PARAMS): Bot {
             realSol >= SOL(params.dipMinRealSol) &&
             priceAtLeast(vq, vt, tape.firstVq, tape.firstVt, Math.round(params.dipMinAboveFirst * 100), 100) &&
             priceAtMost(vq, vt, tape.peakVq, tape.peakVt, Math.round(params.dipPullbackHigh * 100), 100) &&
-            priceAtLeast(vq, vt, tape.peakVq, tape.peakVt, Math.round(params.dipPullbackLow * 100), 100);
+            priceAtLeast(vq, vt, tape.peakVq, tape.peakVt, Math.round(params.dipPullbackLow * 100), 100) &&
+            priceAtLeast(vq, vt, tape.troughVq, tape.troughVt, 105, 100) &&
+            sincePeakBuyShare >= 50;
           if (dipOk) {
             const cap = state.maxBuyLamports(mint);
             const stake = SOL(params.dipStakeSol) < cap ? SOL(params.dipStakeSol) : cap;
