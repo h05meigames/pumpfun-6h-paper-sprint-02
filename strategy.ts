@@ -2,6 +2,12 @@
 // Pump.fun 6H Paper Sprint (agent-fun/replay/v2), written fresh for the
 // e919cc81 competition on its frozen dev window.
 //
+// v4 revision (robustness): dip stake halved to 0.06 SOL and exits
+// tightened (take 1.20, stop 0.95, trail arm 1.15 / drop 0.95, 40-min
+// time box) after v3's dev score proved fragile — 10/10 stress copies
+// negative, top-3 coins 45% of gains. Smaller stakes cap what any
+// single coin can contribute; earlier exits cut bleeders sooner.
+//
 // Idea: most pump.fun curves in this replay spike, then bleed. Two
 // sleeves harvest different parts of that shape, both in whole-position,
 // single-exit trades (every extra order leg pays the 1.25% curve fee
@@ -70,7 +76,9 @@ export interface Params {
 }
 
 export const DEFAULT_PARAMS: Params = {
-  dipStakeSol: 0.12,
+  // v4 — spread + tight exits: halve dip stake (concentration cap), take
+  // earlier, cut losers sooner, shorter time box.
+  dipStakeSol: 0.06,
   dipPullbackLow: 0.55,
   dipPullbackHigh: 0.75,
   dipMinAboveFirst: 1.08,
@@ -78,11 +86,11 @@ export const DEFAULT_PARAMS: Params = {
   dipMinTrades: 10,
   dipMinRealSol: 6,
   dipMaxAgeSlots: 18000,
-  dipTake: 1.3,
-  dipStop: 0.9,
-  dipTrailArm: 1.2,
-  dipTrailDrop: 0.92,
-  dipMaxHoldSlots: 9000,
+  dipTake: 1.2,
+  dipStop: 0.95,
+  dipTrailArm: 1.15,
+  dipTrailDrop: 0.95,
+  dipMaxHoldSlots: 6000,
   fillStakeSol: 0.011,
   fillMinAgeSlots: 1800,
   fillMinBuyShare: 55,
